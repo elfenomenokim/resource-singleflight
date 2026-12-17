@@ -1,0 +1,29 @@
+{
+  "name": "resource-singleflight",
+  "sentence": "A Python library that runs at most one worker per key and hands every caller the same joinable Future.",
+  "tag": "PYTHON",
+  "terminal": [
+    "$ python3 docs/demo/refresh.py",
+    "direct calls  10 asked  reads run: 10",
+    "one key       10 asked  reads run: 1",
+    "forced        replacement: fresh",
+    "              earlier Future: fresh"
+  ],
+  "metric": {
+    "source": "docs/bench/coalesce.json",
+    "title": "50 threads, one key",
+    "basis": "One 20 ms work item",
+    "unit": "calls",
+    "precision": 0,
+    "items": [
+      {
+        "label": "Threads asking",
+        "path": "concurrent_callers"
+      },
+      {
+        "label": "Work calls run",
+        "path": "work_calls_for_50_callers"
+      }
+    ]
+  }
+}

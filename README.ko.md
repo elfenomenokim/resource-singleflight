@@ -14,6 +14,13 @@
 
 </div>
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/elfenomenokim/resource-singleflight/main/docs/demo/dark.gif">
+    <img src="https://raw.githubusercontent.com/elfenomenokim/resource-singleflight/main/docs/demo/light.gif" width="820" alt="직접 호출은 읽기를 열 번 하고, 키 하나로 묶으면 한 번만 합니다. 강제 새로고침은 먼저 나간 Future도 새 값으로 풉니다">
+  </picture>
+</p>
+
 같은 키를 요청한 스레드 50개가 작업을 1번만 실행했고 4.6ms가 걸렸습니다. 캐시에 있는 결과를 다시 꺼내는 비용은 3.3µs입니다. 두 값은 `docs/bench/coalesce.json`에 저장되어 있습니다.
 
 새로고침 루프에는 익숙한 문제가 있습니다. 창 열 개가 같은 초에 깨어나 똑같이 비싼 읽기를 각자 시작합니다. 이 코디네이터는 첫 번째만 일하게 하고, 나머지 아홉에게 같은 `Future`를 줘서 기다리게 합니다. 읽기를 교체해야 할 때는 이전 작업이 계속 돌되 결과를 더는 publish하지 못합니다. 그래서 늦게 끝난 답이 새 답을 덮어쓰지 않습니다.
