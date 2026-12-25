@@ -9,4 +9,4 @@ from .core import FALSE_WORDS, ResourceCoordinator, env_flag
 
 __all__ = ["FALSE_WORDS", "ResourceCoordinator", "env_flag"]
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"

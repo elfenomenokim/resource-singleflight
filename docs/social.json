@@ -1,6 +1,6 @@
 {
   "name": "resource-singleflight",
-  "sentence": "A Python library that runs at most one worker per key and hands every caller the same joinable Future.",
+  "sentence": "Ten callers ask at once. The slow read runs once.",
   "tag": "PYTHON",
   "terminal": [
     "$ python3 docs/demo/refresh.py",

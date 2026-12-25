@@ -4,7 +4,20 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.1] - 2026-12-26
+
+### Fixed
+
+- `cancel()` on the returned `Future` now returns `False`, as for any running `Future`. Before, one caller's
+  `cancel()`, or one `asyncio.wait_for` timeout through `wrap_future`, cancelled the result for every caller
+  waiting on the same key.
+- `concurrent.futures.wait()` and `as_completed()` now return after `invalidate()` or `clear()`. Before, a
+  thread already blocked in them never woke.
+
+### Changed
+
+- README rewritten in English and Korean; the method table, rules, limits and measurements moved to
+  `docs/reference.md` and `docs/ko/reference.md`.
 
 ## [0.1.0] - 2026-11-19
 

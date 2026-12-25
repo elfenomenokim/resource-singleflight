@@ -1,147 +1,120 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/elfenomenokim/resource-singleflight/main/docs/logo.svg" width="96" height="96" alt="resource-singleflight: 호출자는 여럿, 작업은 하나">
+<img src="https://raw.githubusercontent.com/elfenomenokim/resource-singleflight/main/docs/logo.svg" width="96" height="96" alt="resource-singleflight logo">
 
 # resource-singleflight
 
-키 하나에 최대 한 개의 작업만 돌리고, 모든 호출자에게 같은 `Future`를 넘기는 파이썬 라이브러리.
+**열 곳에서 한꺼번에 물어도, 느린 작업은 한 번만 합니다.**
 
-[English](README.md) · Python 3.9+
+[English](https://github.com/elfenomenokim/resource-singleflight/blob/main/README.md) · [설치](#설치) · [처음 쓰기](#처음-쓰기) · [참고 문서](https://github.com/elfenomenokim/resource-singleflight/blob/main/docs/ko/reference.md)
 
-[![license](https://img.shields.io/github/license/elfenomenokim/resource-singleflight)](LICENSE)
-
-[설치](#설치) · [빠른-시작](#빠른-시작) · [왜-필요한가](#왜-필요한가) · [레퍼런스](#레퍼런스)
+[![PyPI](https://img.shields.io/pypi/v/resource-singleflight?label=pypi)](https://pypi.org/project/resource-singleflight/)
+[![tests](https://github.com/elfenomenokim/resource-singleflight/actions/workflows/tests.yml/badge.svg)](https://github.com/elfenomenokim/resource-singleflight/actions/workflows/tests.yml)
+[![license](https://img.shields.io/github/license/elfenomenokim/resource-singleflight)](https://github.com/elfenomenokim/resource-singleflight/blob/main/LICENSE)
 
 </div>
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/elfenomenokim/resource-singleflight/main/docs/demo/dark.gif">
-    <img src="https://raw.githubusercontent.com/elfenomenokim/resource-singleflight/main/docs/demo/light.gif" width="820" alt="직접 호출은 읽기를 열 번 하고, 키 하나로 묶으면 한 번만 합니다. 강제 새로고침은 먼저 나간 Future도 새 값으로 풉니다">
+    <img src="https://raw.githubusercontent.com/elfenomenokim/resource-singleflight/main/docs/demo/light.gif" width="820" alt="바로 부르면 열 번 읽고, 키 하나로 묶으면 한 번만 읽습니다. 강제로 새로 읽으면 먼저 기다리던 쪽도 새 답을 받습니다.">
   </picture>
 </p>
 
-같은 키를 요청한 스레드 50개가 작업을 1번만 실행했고 4.6ms가 걸렸습니다. 캐시에 있는 결과를 다시 꺼내는 비용은 3.3µs입니다. 두 값은 `docs/bench/coalesce.json`에 저장되어 있습니다.
+여러 스레드가 같은 순간에 같은 것을 물으면, 느린 조회가 그 수만큼 돌아갑니다. resource-singleflight는 처음 물은 쪽만 일하게 하고, 같은 프로세스의 나머지에게는 그 결과를 나눠 주는 작은 파이썬 라이브러리입니다.
 
-새로고침 루프에는 익숙한 문제가 있습니다. 창 열 개가 같은 초에 깨어나 똑같이 비싼 읽기를 각자 시작합니다. 이 코디네이터는 첫 번째만 일하게 하고, 나머지 아홉에게 같은 `Future`를 줘서 기다리게 합니다. 읽기를 교체해야 할 때는 이전 작업이 계속 돌되 결과를 더는 publish하지 못합니다. 그래서 늦게 끝난 답이 새 답을 덮어쓰지 않습니다.
+이럴 때 씁니다.
 
-표준 라이브러리만 씁니다. 파일 하나이고, 스스로 띄우는 스레드는 작업용 스레드뿐입니다.
+- 여러 요청이 같은 느린 호출을 동시에 돌리는 것을 막을 때
+- 받은 답을 몇 초 동안 저장해 두고 다시 묻지 않게 할 때
+- 늦게 끝난 옛 답에 덮이지 않고 새로 읽고 싶을 때
+
+## 왜 쓰나
+
+- **함께 물으면 한 번만 일합니다.** 일하는 동안 들어온 호출은 그 결과를 같이 기다립니다.
+- **늦게 온 옛 답에 덮이지 않습니다.** 강제로 새로 읽으면 먼저 기다리던 쪽도 새 답을 받습니다.
+- **한 곳이 포기해도 나머지는 괜찮습니다.** asyncio 작업 하나가 시간 초과되어도 다른 곳은 답을 받습니다.
+- **오류는 나눠 받고, 남기지 않습니다.** 기다리던 모두가 같은 예외를 받고, 다음 호출은 다시 시도합니다.
+- **다른 패키지가 필요 없습니다.** 파이썬 3.9 이상, 표준 라이브러리만 씁니다. Linux, macOS, Windows에서 검사합니다.
+
+크기 제한이 있는 캐시 데코레이터나 여러 프로세스에 걸친 잠금이 필요하면 [다른 도구 비교](https://github.com/elfenomenokim/resource-singleflight/blob/main/docs/ko/reference.md#다른-도구)를 보세요.
 
 ## 설치
 
 ```sh
-pip install resource-singleflight
+python3 -m venv .venv
+.venv/bin/pip install resource-singleflight
 ```
 
-Python 3.9 이상, 의존성 없음. macOS arm64 · Python 3.12에서 확인했습니다.
+Windows PowerShell에서는 `py -m venv .venv`, `.venv\Scripts\pip install resource-singleflight` 순서로 설치합니다. uv 프로젝트에서는 `uv add resource-singleflight`면 됩니다.
 
-## 빠른 시작
+## 처음 쓰기
 
-```python
-from resource_singleflight import ResourceCoordinator
-
-coordinator = ResourceCoordinator(thread_name_prefix="refresh")
-
-def read_expensive() -> str:
-    return "value"
-
-first = coordinator.submit("key", read_expensive, cache_ttl=30.0)
-second = coordinator.submit("key", read_expensive, cache_ttl=30.0)
-print(first is second)      # True: 작업 하나, Future 하나
-print(first.result(1))      # 'value'
-```
-
-호출자 열 개, 작업 한 번. 작업 함수가 모든 호출자가 요청할 때까지 기다리는 경우입니다. 합치기가 목적인 상황이 바로 이것입니다.
+**1. 아래 내용을 `refresh.py`로 저장합니다.**
 
 ```python
-import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
 from resource_singleflight import ResourceCoordinator
 
 coordinator = ResourceCoordinator()
-started, release = threading.Event(), threading.Event()
-calls = []
+reads = []
 
-def read():
-    calls.append(1)
-    started.set()
-    release.wait(5)
-    return "value"
+def slow_read():
+    reads.append(1)  # 실제로 읽은 횟수를 셉니다
+    time.sleep(0.6)
+    return "3 files changed"
 
-futures = []
-target = lambda: futures.append(coordinator.submit("key", read, cache_ttl=30.0))
-threads = [threading.Thread(target=target) for _ in range(10)]
-for thread in threads:
-    thread.start()
-started.wait(2)
-release.set()
-for thread in threads:
-    thread.join(5)
+with ThreadPoolExecutor(10) as panes:
+    answers = list(panes.map(lambda n: coordinator.submit("status", slow_read).result(), range(10)))
 
-print(len(calls))                       # 1
-print({f.result(2) for f in futures})   # {'value'}
+print(f"10 panes asked, reads run: {len(reads)}, answers: {sorted(set(answers))}")
 ```
 
-`force` 새로고침은 진행 중인 읽기를 교체합니다. 밀려난 `Future`는 멈춰 있는 대신 교체된 작업의 결과로 풀립니다.
+**2. 실행합니다.** Windows에서는 `.venv\Scripts\python refresh.py`입니다.
+
+```sh
+.venv/bin/python refresh.py
+```
+
+**3. 결과를 봅니다.** 열 곳이 물었고, 읽기는 한 번입니다.
+
+```text
+10 panes asked, reads run: 1, answers: ['3 files changed']
+```
+
+**4. 답을 저장하거나 새로 읽어 봅니다.** `refresh.py` 끝에 붙이고 다시 실행합니다.
 
 ```python
-old = coordinator.submit("key", slow_read, cache_ttl=30.0)
-new = coordinator.submit("key", fast_read, cache_ttl=30.0, force=True)
-print(old.result(1))   # 오래된 값이 아니라 교체된 작업의 결과
+coordinator.submit("status", slow_read, cache_ttl=5).result()
+print(len(reads))  # 2: 읽고, 5초 동안 저장합니다
+coordinator.submit("status", slow_read).result()
+print(len(reads))  # 2: 읽지 않고 저장한 값을 줍니다
+coordinator.submit("status", slow_read, force=True).result()
+print(len(reads))  # 3: 새로 읽습니다
 ```
 
-## 왜 필요한가
+asyncio 코드에서는 `await asyncio.wrap_future(coordinator.submit("status", slow_read))`로 씁니다.
 
-요청 합치기는 사전 하나를 잠그는 일처럼 보입니다. 실제로 어려운 것은 가장자리입니다.
+## 알아 둘 것
 
-- **떨어져 나간 읽기는 publish하면 안 됩니다.** 새로고침이 교체되었으면 그 결과는 더 이상 필요하지 않습니다. 교체할 때 세대(generation)를 올리고, 작업은 자기 세대가 최신일 때만 publish합니다. 늦게 끝난 작업은 아무것도 풀지 못하고 아무것도 캐시하지 않습니다.
-- **아무도 멈춰 있으면 안 됩니다.** 기다리는 사람이 있는 `Future`를 취소하면 잘못한 것이 없는 호출자에게 `CancelledError`가 납니다. 대신 이미 나간 `Future`를 교체 작업의 결과로 풀어서, 모든 호출자가 답을 받습니다.
-- **진행 중인 작업의 소유권은 남습니다.** 이미 시스템 호출 안에 들어간 파이썬 코드는 멈출 수 없습니다. 코디네이터는 시작한 작업을 끝날 때까지 붙들고, `wait_for_idle()`이 마지막 작업이 끝났는지 알려 줍니다. 종료 절차가 기대 대신 기다릴 수 있습니다.
-- **캐시와 publish가 함께 결정됩니다.** 세대 확인과 캐시 쓰기가 같은 잠금 안에서 일어납니다. 교체는 publish 전부 아니면 전부 뒤에만 들어옵니다.
+- 프로세스 하나 안에서만 됩니다. 프로세스가 둘이면 각자 일합니다.
+- 결과는 키만 보고 나눕니다. `("user", user_id)`처럼 결과를 바꾸는 값은 모두 키에 넣으세요.
+- 함께 기다린 쪽은 같은 객체를 받습니다. 목록이나 사전은 복사한 뒤에 고치세요.
+- 일하는 키마다 스레드가 하나씩 생기고, 개수 제한은 없습니다.
+- 돌고 있는 작업은 멈출 수 없습니다. 함수에 시간 제한을 두지 않으면, 멈춘 호출이 그 키를 계속 붙잡습니다.
+- 프로그램이 끝날 때 돌던 작업을 기다리지 않습니다. 끝까지 해야 하면 `coordinator.wait_for_idle()`을 먼저 부르세요.
+- 함수 안에서 자기 키를 다시 물으면, 자기 자신을 기다리며 끝나지 않습니다.
+- 저장한 값은 만료 전까지 이후 모든 호출이 받습니다. `cache_ttl` 없이 불러도 마찬가지입니다.
+- 저장한 값을 지우는 `invalidate()`, `clear()`를 부르면, 기다리던 곳은 `CancelledError`를 받습니다. 그것을 피해 새로 읽으려면 `force=True`를 쓰세요.
 
-## 레퍼런스
+모든 메서드와 규칙은 [참고 문서](https://github.com/elfenomenokim/resource-singleflight/blob/main/docs/ko/reference.md)에 있습니다.
 
-### `ResourceCoordinator(thread_name_prefix="singleflight")`
+[변경 기록](https://github.com/elfenomenokim/resource-singleflight/blob/main/CHANGELOG.md) · [기여하기](https://github.com/elfenomenokim/resource-singleflight/blob/main/CONTRIBUTING.md) · [보안](https://github.com/elfenomenokim/resource-singleflight/blob/main/SECURITY.md) · [문제 알리기](https://github.com/elfenomenokim/resource-singleflight/issues/new/choose)
 
-| 메서드 | 동작 |
-| --- | --- |
-| `submit(key, function, *, cache_ttl=0.0, force=False)` | `key`의 진행 중인 `Future`에 합류하거나, 캐시 값을 내주거나, 작업 하나를 시작합니다. `force=True`는 현재 세대를 교체합니다. |
-| `invalidate(key)` | 캐시 값을 버리고 합류 가능한 flight를 퇴역시킵니다. 돌고 있는 작업의 소유권은 유지합니다. |
-| `clear()` | 모든 캐시 값을 버리고 합류 가능한 flight를 모두 취소합니다. 돌고 있는 작업의 소유권은 유지합니다. |
-| `wait_for_idle(timeout=None)` | 이 코디네이터가 시작한 모든 작업이 끝날 때까지 기다립니다. 시간 초과면 `False`. |
+---
 
-`key`는 해시 가능한 값이면 무엇이든 됩니다. `function`은 인자를 받지 않고, 필요한 값은 클로저로 잡습니다.
+같은 일을 여러 번 하던 수고를 덜었다면 [별](https://github.com/elfenomenokim/resource-singleflight) 하나가 다른 사람이 찾는 데 도움이 됩니다.
 
-### `env_flag(names, *, default=True)`
-
-환경 변수에서 불리언 스위치를 읽습니다. `names` 중 처음 설정된 것을 봅니다. 설정되지 않았으면 `default`를 씁니다. `0`, `false`, `no`, `off` 밖의 값은 모두 켜짐으로 봅니다. 오타 하나로 조정이 조용히 꺼지지 않게 하려는 것입니다.
-
-## 숫자
-
-2026-11-19, macOS arm64(M5 Pro), Python 3.12.8에서 쟀습니다. 값은 `docs/bench/coalesce.json`에 있습니다.
-
-| 항목 | 결과 |
-| --- | --- |
-| 스레드 50개가 키 하나를 제출, 작업은 20ms | 작업 1회, 전체 4.6ms |
-| 캐시된 결과 제출 | 제출당 3.3µs |
-
-## 한계
-
-- 프로세스 하나입니다. 프로세스 사이 조정은 없습니다. 프로세스 둘은 각자 작업을 돌립니다.
-- 겹치는 제출만 합쳐집니다. 작업이 다음 호출자의 제출보다 먼저 끝나면 그 호출자는 직접 시작하거나, `cache_ttl`이 0보다 크면 캐시를 받습니다. 5µs짜리 함수를 스레드 열 개가 제출하면 호출이 여러 번 날 수 있습니다. 결과는 여전히 맞습니다.
-- 영속성이 없습니다. 캐시는 메모리 사전이고 키마다 단조 증가 시계 기준 만료 시각을 둡니다.
-- 작업을 중간에 멈출 수 없습니다. `force`는 결과를 다른 곳으로 돌릴 뿐 멈추지 않습니다. 종료가 한정되어야 하면 `wait_for_idle()`을 쓰십시오.
-- Linux와 Windows에서는 실행해 보지 않았습니다.
-
-## 자주 묻는 질문
-
-**`functools.lru_cache`로는 안 됩니까?** 캐시에는 진행 중 상태가 없습니다. 그래서 차가운 키를 요청한 호출자가 각자 읽기를 시작합니다. 이 타입은 교체까지 책임지는데, 평범한 캐시는 그것을 표현하지 못합니다.
-
-**잠금과 사전 대신 왜 `Future`입니까?** 잠금은 "기다려라"까지만 말합니다. `Future`는 결과, 예외, 취소 상태를 함께 나르고, 호출자가 자기 타임아웃을 고를 수 있습니다.
-
-## 기여
-
-버그 보고와 패치를 환영합니다. 확인할 검사와 동작 변경에 필요한 픽스처는 [CONTRIBUTING.md](CONTRIBUTING.md)에 있습니다.
-
-## 라이선스
-
-MIT, [LICENSE](LICENSE).
+[MIT 라이선스](https://github.com/elfenomenokim/resource-singleflight/blob/main/LICENSE)

@@ -19,6 +19,26 @@ from concurrent.futures import Future, InvalidStateError
 from typing import Any, Callable, Hashable, Sequence
 
 
+def _shared_future() -> Future:
+    """A Future no single caller can cancel, because others are waiting on it.
+
+    A plain pending Future lets one caller's `cancel()` (or one
+    `asyncio.wait_for` timeout through `wrap_future`) take the result away from
+    everyone who joined it. `cancel()` returns False here, as it does for any
+    running Future.
+    """
+    future = Future()
+    future.cancel = lambda: False
+    return future
+
+
+def _abandon(future: Future) -> None:
+    """Cancel on the coordinator's behalf, waking `wait()` and `as_completed()`."""
+    if not future.done():
+        Future.cancel(future)
+        future.set_running_or_notify_cancel()
+
+
 class ResourceCoordinator:
     """Own worker lifetimes while exposing one joinable Future per resource key."""
 
@@ -46,7 +66,7 @@ class ResourceCoordinator:
     def _forward_replacement(replacement: Future, superseded: Future) -> None:
         """Resolve an issued Future from the work that replaced its generation."""
         if replacement.cancelled():
-            superseded.cancel()
+            _abandon(superseded)
             return
         try:
             result = replacement.result()
@@ -93,7 +113,7 @@ class ResourceCoordinator:
                 # cache - and that could be the read the caller replaced.
                 self._cache.pop(key, None)
                 self._generation[key] = self._generation.get(key, 0) + 1
-            future = Future()
+            future = _shared_future()
             if force and existing is not None and not existing.done():
                 # The old function cannot be stopped safely, and its result must
                 # not escape. Keep its already-issued promise useful by resolving
@@ -186,7 +206,7 @@ class ResourceCoordinator:
             # starts, while `_workers` retains ownership until the old work exits.
             flight = self._flights.pop(key, None)
             if flight is not None:
-                flight.cancel()
+                _abandon(flight)
             self._generation[key] = self._generation.get(key, 0) + 1
 
     def clear(self) -> None:
@@ -197,7 +217,7 @@ class ResourceCoordinator:
             for key in set(self._generation) | set(self._flights):
                 self._generation[key] = self._generation.get(key, 0) + 1
             for future in self._flights.values():
-                future.cancel()
+                _abandon(future)
             self._flights.clear()
 
     def wait_for_idle(self, timeout: float | None = None) -> bool:

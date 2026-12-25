@@ -1,4 +1,7 @@
+import asyncio
 import threading
+import time
+from concurrent.futures import wait
 
 import pytest
 
@@ -126,6 +129,37 @@ def test_clear_cancels_flights_and_drops_the_cache():
     release.set()
     assert coordinator.wait_for_idle(2)
     assert coordinator.submit("key", lambda: "new", cache_ttl=30).result(2) == "new"
+
+
+def test_one_caller_cannot_cancel_the_shared_result():
+    async def impatient_and_patient(coordinator, release):
+        def work():
+            release.wait(5)
+            return "value"
+
+        patient = asyncio.wrap_future(coordinator.submit("key", work))
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(
+                asyncio.wrap_future(coordinator.submit("key", work)), 0.05
+            )
+        release.set()
+        return await patient
+
+    coordinator = ResourceCoordinator()
+    assert asyncio.run(impatient_and_patient(coordinator, threading.Event())) == "value"
+
+
+def test_invalidate_wakes_a_thread_blocked_in_wait():
+    coordinator = ResourceCoordinator()
+    release, done = threading.Event(), []
+    future = coordinator.submit("key", lambda: release.wait(5))
+    waiter = threading.Thread(target=lambda: done.extend(wait([future], 5).done))
+    waiter.start()
+    time.sleep(0.05)
+    coordinator.invalidate("key")
+    waiter.join(2)
+    release.set()
+    assert done == [future]
 
 
 def test_env_flag(monkeypatch):

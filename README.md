@@ -1,147 +1,120 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/elfenomenokim/resource-singleflight/main/docs/logo.svg" width="96" height="96" alt="resource-singleflight: many callers, one worker">
+<img src="https://raw.githubusercontent.com/elfenomenokim/resource-singleflight/main/docs/logo.svg" width="96" height="96" alt="resource-singleflight logo">
 
 # resource-singleflight
 
-A Python library that runs at most one worker per key and hands every caller the same joinable `Future`.
+**Ten callers ask at once. The slow read runs once.**
 
-[한국어](README.ko.md) · Python 3.9+
+[한국어](https://github.com/elfenomenokim/resource-singleflight/blob/main/README.ko.md) · [Install](#install) · [First use](#first-use) · [Reference](https://github.com/elfenomenokim/resource-singleflight/blob/main/docs/reference.md)
 
-[![license](https://img.shields.io/github/license/elfenomenokim/resource-singleflight)](LICENSE)
-
-[Install](#install) · [Quick start](#quick-start) · [Why](#why) · [Reference](#reference)
+[![PyPI](https://img.shields.io/pypi/v/resource-singleflight?label=pypi)](https://pypi.org/project/resource-singleflight/)
+[![tests](https://github.com/elfenomenokim/resource-singleflight/actions/workflows/tests.yml/badge.svg)](https://github.com/elfenomenokim/resource-singleflight/actions/workflows/tests.yml)
+[![license](https://img.shields.io/github/license/elfenomenokim/resource-singleflight)](https://github.com/elfenomenokim/resource-singleflight/blob/main/LICENSE)
 
 </div>
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/elfenomenokim/resource-singleflight/main/docs/demo/dark.gif">
-    <img src="https://raw.githubusercontent.com/elfenomenokim/resource-singleflight/main/docs/demo/light.gif" width="820" alt="Ten direct refreshes run ten reads; ten refreshes through one key run one read, and a forced refresh resolves the earlier Future with the fresh value">
+    <img src="https://raw.githubusercontent.com/elfenomenokim/resource-singleflight/main/docs/demo/light.gif" width="820" alt="Ten direct calls run ten reads. Ten calls through one key run one read. A forced refresh gives the earlier caller the fresh answer too.">
   </picture>
 </p>
 
-50 threads asking for the same key produced 1 work call in 4.6 ms, and a cached submit costs 3.3 µs. Both values are saved in `docs/bench/coalesce.json`.
+When several threads need the same slow answer at the same moment, each one usually fetches it again. resource-singleflight is a small Python library that lets the first caller in a process do the work and gives everyone else the same result.
 
-A refresh loop has a familiar problem: ten panes wake at the same second and each starts the same expensive read. This coordinator lets the first one work and gives the other nine the same `Future` to wait on. When a read has to be replaced, the old one keeps running but cannot publish its result any more, so a slow answer never overwrites a fresh one.
+Use it to:
 
-Standard library only. One file, no threads of its own beyond the workers it starts.
+- stop ten threads or requests from running the same slow call together
+- keep that answer for a few seconds, so the next caller does not fetch it again
+- force a fresh read without an older, slower one overwriting it
+
+## Why use it
+
+- **One run for callers that overlap.** Whoever asks while the work is running waits for that run.
+- **A late answer cannot win.** After a forced refresh, earlier callers get the new answer, not the old one.
+- **One caller giving up does not spoil it.** A timeout in one asyncio task leaves the others waiting normally.
+- **Errors are shared, not kept.** Every waiting caller gets the exception, and the next call tries again.
+- **Nothing to pull in.** Python 3.9+, standard library only. CI runs on Linux, macOS and Windows.
+
+A decorator with a size-limited cache, or a lock across processes, needs another tool: see the [comparison](https://github.com/elfenomenokim/resource-singleflight/blob/main/docs/reference.md#other-tools).
 
 ## Install
 
 ```sh
-pip install resource-singleflight
+python3 -m venv .venv
+.venv/bin/pip install resource-singleflight
 ```
 
-Python 3.9+. No dependencies. Verified on macOS arm64 with Python 3.12.
+In Windows PowerShell, install with `py -m venv .venv` and `.venv\Scripts\pip install resource-singleflight`. In a uv project: `uv add resource-singleflight`.
 
-## Quick start
+## First use
 
-```python
-from resource_singleflight import ResourceCoordinator
-
-coordinator = ResourceCoordinator(thread_name_prefix="refresh")
-
-def read_expensive() -> str:
-    return "value"
-
-first = coordinator.submit("key", read_expensive, cache_ttl=30.0)
-second = coordinator.submit("key", read_expensive, cache_ttl=30.0)
-print(first is second)      # True: one worker, one Future
-print(first.result(1))      # 'value'
-```
-
-Ten callers, one work call. The work function blocks until every caller has asked, which is the case coalescing is for:
+**1. Put this in `refresh.py`.**
 
 ```python
-import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
 from resource_singleflight import ResourceCoordinator
 
 coordinator = ResourceCoordinator()
-started, release = threading.Event(), threading.Event()
-calls = []
+reads = []
 
-def read():
-    calls.append(1)
-    started.set()
-    release.wait(5)
-    return "value"
+def slow_read():
+    reads.append(1)  # counts the real reads
+    time.sleep(0.6)
+    return "3 files changed"
 
-futures = []
-target = lambda: futures.append(coordinator.submit("key", read, cache_ttl=30.0))
-threads = [threading.Thread(target=target) for _ in range(10)]
-for thread in threads:
-    thread.start()
-started.wait(2)
-release.set()
-for thread in threads:
-    thread.join(5)
+with ThreadPoolExecutor(10) as panes:
+    answers = list(panes.map(lambda n: coordinator.submit("status", slow_read).result(), range(10)))
 
-print(len(calls))                       # 1
-print({f.result(2) for f in futures})   # {'value'}
+print(f"10 panes asked, reads run: {len(reads)}, answers: {sorted(set(answers))}")
 ```
 
-A forced refresh replaces the in-flight read, and the superseded `Future` resolves from the replacement instead of hanging:
+**2. Run it** (Windows: `.venv\Scripts\python refresh.py`).
+
+```sh
+.venv/bin/python refresh.py
+```
+
+**3. Read the result.** Ten callers, one read:
+
+```text
+10 panes asked, reads run: 1, answers: ['3 files changed']
+```
+
+**4. Keep or refresh the answer.** Add this to the end of `refresh.py` and run it again:
 
 ```python
-old = coordinator.submit("key", slow_read, cache_ttl=30.0)
-new = coordinator.submit("key", fast_read, cache_ttl=30.0, force=True)
-print(old.result(1))   # the replacement's result, not the stale one
+coordinator.submit("status", slow_read, cache_ttl=5).result()
+print(len(reads))  # 2: read, and kept for 5 seconds
+coordinator.submit("status", slow_read).result()
+print(len(reads))  # 2: no read, the kept value
+coordinator.submit("status", slow_read, force=True).result()
+print(len(reads))  # 3: read again
 ```
 
-## Why
+In asyncio code, write `await asyncio.wrap_future(coordinator.submit("status", slow_read))`.
 
-Coalescing requests sounds like a lock around a dictionary. The parts that bite are the edges:
+## Before you use it
 
-- **A detached read must not publish.** If a refresh was replaced, its result is no longer wanted. The coordinator bumps a generation when it replaces work, and a worker may only publish while its generation is current. A superseded worker that finishes late resolves nothing and caches nothing.
-- **Nobody should hang.** Cancelling a `Future` someone is waiting on would raise `CancelledError` in a caller that did nothing wrong. Instead the issued `Future` is resolved from the replacement, so every caller gets an answer.
-- **Work in progress stays owned.** Arbitrary Python code already inside a syscall cannot be stopped. The coordinator keeps every started worker until it exits, and `wait_for_idle()` reports when the last one is done. A shutdown can then wait instead of hoping.
-- **Cache and publication agree.** The generation check and the cache write happen under the same lock, so a replacement lands either wholly before a publication or wholly after it.
+- It works inside one process. Two processes each do the work.
+- Callers share by key alone. Put everything that changes the result in the key, such as `("user", user_id)`.
+- Every waiting caller gets the same object. Copy a list or dict before you change it.
+- Each key in progress gets its own thread, with no upper limit.
+- Running work cannot be stopped. Give your function its own timeout, or a stuck call keeps its key busy.
+- Python does not wait for running work when your program ends. Call `coordinator.wait_for_idle()` first if it must finish.
+- A function that asks for its own key waits for itself and never finishes.
+- A kept value is returned to any later call, even one without `cache_ttl`, until it expires.
+- `invalidate()` and `clear()` make waiting callers get `CancelledError`. Use `force=True` to refresh without that.
 
-## Reference
+Every method and rule is in the [reference](https://github.com/elfenomenokim/resource-singleflight/blob/main/docs/reference.md).
 
-### `ResourceCoordinator(thread_name_prefix="singleflight")`
+[Changelog](https://github.com/elfenomenokim/resource-singleflight/blob/main/CHANGELOG.md) · [Contributing](https://github.com/elfenomenokim/resource-singleflight/blob/main/CONTRIBUTING.md) · [Security](https://github.com/elfenomenokim/resource-singleflight/blob/main/SECURITY.md) · [Report a problem](https://github.com/elfenomenokim/resource-singleflight/issues/new/choose)
 
-| Method | Behaviour |
-| --- | --- |
-| `submit(key, function, *, cache_ttl=0.0, force=False)` | Joins the in-flight `Future` for `key`, or serves a cached value, or starts one worker. `force=True` replaces the current generation. |
-| `invalidate(key)` | Drops the cached value and retires the joinable flight, retaining ownership of any running worker. |
-| `clear()` | Drops every cached value and cancels every joinable flight, keeping ownership of running workers. |
-| `wait_for_idle(timeout=None)` | Waits until every worker this coordinator started has exited. Returns `False` on timeout. |
+---
 
-`key` is any hashable. `function` takes no arguments; close over what it needs.
+If it saved your server some repeated work, a [star](https://github.com/elfenomenokim/resource-singleflight) helps others find it.
 
-### `env_flag(names, *, default=True)`
-
-Reads a boolean switch from the first of `names` that is set in the environment. Unset keeps `default`. Any value outside `0`, `false`, `no`, `off` keeps it enabled, so a typo never silently disables coordination.
-
-## Numbers
-
-Measured on 2026-11-19 on macOS arm64 (M5 Pro), Python 3.12.8, from `docs/bench/coalesce.json`.
-
-| What | Result |
-| --- | --- |
-| 50 threads submitting one key, one 20 ms work item | 1 work call, 4.6 ms total |
-| Cached submit, result already available | 3.3 µs per submit |
-
-## Limits
-
-- One process. There is no cross-process coordination; two processes each run their own worker.
-- Only overlapping submissions coalesce. If the work finishes before the next caller submits, that caller starts its own call, or is served the cache when `cache_ttl` is above zero. Ten threads submitting a 5 µs function can produce several calls; the result is still correct.
-- No persistence. The cache is an in-memory dict with a monotonic deadline per key.
-- A worker cannot be interrupted. `force` redirects its result; it does not stop it. Use `wait_for_idle()` when shutdown must be bounded.
-- Linux and Windows have not been exercised.
-
-## FAQ
-
-**Why not `functools.lru_cache`?** A cache has no in-flight state, so callers of a cold key each start their own read. This type also owns replacement, which a plain cache does not express.
-
-**Why a `Future` and not a lock plus a dict?** A lock says "wait". A `Future` carries the result, the exception and the cancellation state, and a caller can choose its own timeout.
-
-## Contributing
-
-Bug reports and patches are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the checks and the fixture each behaviour change needs.
-
-## Licence
-
-MIT, in [LICENSE](LICENSE).
+[MIT licence](https://github.com/elfenomenokim/resource-singleflight/blob/main/LICENSE)

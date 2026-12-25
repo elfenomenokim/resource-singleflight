@@ -13,17 +13,18 @@ Goal: the user's Python project can `import resource_singleflight` and coalesce 
    ```sh
    python - <<'PY'
    from resource_singleflight import ResourceCoordinator
-   c = ResourceCoordinator()
-   a = c.submit("key", lambda: "value", cache_ttl=30.0)
-   b = c.submit("key", lambda: "value", cache_ttl=30.0)
-   print(a is b, a.result(1))
+   c, runs = ResourceCoordinator(), []
+   work = lambda: runs.append(1) or "value"
+   a = c.submit("key", work, cache_ttl=30.0).result(1)
+   b = c.submit("key", work, cache_ttl=30.0).result(1)
+   print(a, b, len(runs))
    PY
    ```
-   Success prints `True value`.
+   Success prints `value value 1`.
 4. If it fails, in this order:
    - `externally-managed-environment` from pip: you used the system Python; use the project's venv (steps 1-2).
    - `ModuleNotFoundError: resource_singleflight`: the check ran with a different interpreter than the install; run it with the same `python`.
-   - `False value`: the first call had already finished and its `cache_ttl` was not set, so the second call started a new flight. This is expected without a TTL; only calls that overlap in time or share a cached value return the same `Future`.
+   - `value value 2`: the calls had no `cache_ttl` and did not overlap, so each ran the work. That is expected without a TTL.
 
 ## Layout
 
@@ -44,7 +45,7 @@ python3 docs/bench/coalesce.py
 ```
 
 Tests: `python3 -m pip install . pytest && python3 -m pytest -q tests` (CI runs them on Linux, macOS and
-Windows with Python 3.9 and 3.13). A new test blocks its work function on an `Event`, so the concurrent
+Windows with Python 3.11 and 3.13). A new test blocks its work function on an `Event`, so the concurrent
 window is deterministic; never order threads with `sleep`.
 
 ## Changes
@@ -63,6 +64,8 @@ window is deterministic; never order threads with `sleep`.
 
 ## Hard don'ts
 
-- Do not cancel a `Future` a caller may be waiting on without resolving it from a replacement.
+- `force` never cancels an earlier `Future`; it resolves it from the replacement. Only `invalidate` and
+  `clear` cancel, through `_abandon`, so that `wait()` and `as_completed()` wake too.
+- A caller's `cancel()` on a shared `Future` must stay refused.
 - Do not stop a running worker from inside the coordinator. Redirect its result instead.
 - Do not hold the lock while calling user code; only publication and bookkeeping happen under it.
